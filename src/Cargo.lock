@@ -702,6 +702,7 @@ name = "concat-project"
 version = "0.2.8"
 dependencies = [
  "concat-core",
+ "concat-media",
  "schemars",
  "serde",
  "serde_json",
