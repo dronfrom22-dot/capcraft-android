@@ -5,8 +5,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -85,9 +83,6 @@ fun EditorScreen(path: String, incoming: List<Uri>, then: String? = null, close:
     val app = LocalContext.current.applicationContext as Application
     val vm: EditorViewModel = viewModel(key = path, factory = EditorViewModel.Factory(app, path))
     val scope = rememberCoroutineScope()
-    val montagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) vm.startAiMontage(uris)
-    }
     var exporting by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.open(incoming, then) }
     // the picker marks what this project holds already
@@ -159,7 +154,7 @@ fun EditorScreen(path: String, incoming: List<Uri>, then: String? = null, close:
     val density = androidx.compose.ui.platform.LocalDensity.current
     Box(Modifier.fillMaxSize().background(Palette.EditorTop)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            TopBar(vm = vm, onClose = ::leave, onExport = ::export, onAutoMontage = { montagePicker.launch(arrayOf("video/*", "audio/*")) })
+            TopBar(vm = vm, onClose = ::leave, onExport = ::export, onAutoMontage = { vm.startAiMontageFromProject() })
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 // the preview and the timeline share what the bars leave, about 60:40
                 val free = maxHeight - EditorMetrics.PlayBarHeight
