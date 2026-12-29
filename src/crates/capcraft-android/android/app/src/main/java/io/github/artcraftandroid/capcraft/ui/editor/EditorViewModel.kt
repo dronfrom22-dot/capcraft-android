@@ -293,6 +293,7 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                     require(videos.isNotEmpty()) { "Select at least one video" }
                     val musicFile = Media.importUri(getApplication(), path, music)
                     val audio = s.importSound(musicFile.absolutePath)
+                    val beats = s.montageBeats(musicFile.absolutePath).filter { it > 0 && it < audio.durationUs }
                     require(audio.durationUs > 0) { "Music duration is unavailable" }
                     val sources = videos.map { uri ->
                         val file = Media.importUri(getApplication(), path, uri)
@@ -301,24 +302,30 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                     require(sources.isNotEmpty()) { "No usable videos" }
                     val target = audio.durationUs
                     val sequence = mutableListOf<String>()
-                    var remaining = target
+                    val durations = mutableListOf<Long>()
+                    var cursor = 0L
                     var index = 0
-                    while (remaining > 0) {
+                    while (cursor < target) {
                         val source = sources[index % sources.size]
+                        val proposed = cursor + minOf(3_000_000L, source.durationUs, target - cursor)
+                        val cut = beats.minByOrNull { kotlin.math.abs(it - proposed) }
+                            ?.takeIf { kotlin.math.abs(it - proposed) <= 500_000L && it > cursor + 400_000L && it - cursor <= source.durationUs }
+                            ?: proposed
                         sequence.add(source.id)
-                        remaining -= minOf(source.durationUs, target)
+                        durations.add(cut - cursor)
+                        cursor = cut
                         index++
                     }
                     var view = s.addToMain(sequence, 0L)
                     val ids = view.rows.first { it.kind == RowKind.MAIN }.clips.map { it.id }
-                    var left = target
-                    ids.forEach { id ->
-                        val clip = view.rows.flatMap { it.clips }.first { it.id == id }
-                        val wanted = minOf(clip.durationUs, left)
-                        if (wanted > 0 && clip.durationUs > wanted) {
-                            view = s.trim(id, false, wanted - clip.durationUs)
-                        }
-                        left -= wanted
+                    ids.forEachIndexed { n, id ->
+                        var clip = view.rows.flatMap { it.clips }.first { it.id == id }
+                        val spare = (clip.durationUs - durations[n]).coerceAtLeast(0L)
+                        val offset = if (spare > 0) ((n * 1_700_000L) % (spare + 1)) else 0L
+                        if (offset > 0) view = s.trim(id, true, offset)
+                        clip = view.rows.flatMap { it.clips }.first { it.id == id }
+                        val wanted = minOf(durations[n], clip.durationUs)
+                        if (clip.durationUs > wanted) view = s.trim(id, false, wanted - clip.durationUs)
                     }
                     val transitions = listOf("concat.dissolve", "concat.zoom-transition", "concat.slide", "concat.blur-dissolve")
                     val batch = JSONArray()
