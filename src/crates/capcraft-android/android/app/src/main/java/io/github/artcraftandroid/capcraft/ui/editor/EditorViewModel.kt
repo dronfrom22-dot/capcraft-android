@@ -229,7 +229,8 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                             .map { hits[it] }.minByOrNull { kotlin.math.abs(it - wanted) }
                     }
                     val lengths = listOf(2_000_000L, 3_000_000L, 1_600_000L, 2_500_000L)
-                    val plan = mutableListOf<Triple<String, Long, Long>>()
+                    data class WaveCut(val id: String, val start: Long, val duration: Long, val speed: Double)
+                    val plan = mutableListOf<WaveCut>()
                     var at = 0L
                     var index = 0
                     while (at < target) {
@@ -240,26 +241,41 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                             kotlin.math.abs(nearest - (at + wanted)) <= 400_000L &&
                             nearest - at >= 600_000L && nearest - at <= video.durationUs
                         ) nearest - at else wanted
-                        val maxStart = video.durationUs - duration
-                        val middle = maxStart / 2L
-                        // Align the source's ending sound onset with the music cut.
-                        // Both are clip endpoints: sourceStart + duration == sourceOnset.
-                        val sourceEnd = nearestHit(sourceHits[index % videos.size],
-                            middle + duration, duration, video.durationUs)
-                        val start = sourceEnd?.minus(duration) ?: middle
-                        plan += Triple(video.id, start, duration)
+                        val hits = sourceHits[index % videos.size]
+                        val musicEnd = nearestHit(beats, at + duration, at + 1L, target)
+                        val musicPos = if (musicEnd == null) -1 else beats.binarySearch(musicEnd)
+                        val musicInterval = if (musicPos > 0) beats[musicPos] - beats[musicPos - 1] else 0L
+                        // Match local onset spacing, not just one loudness peak.
+                        val sourceEnd = nearestHit(hits, video.durationUs / 2L,
+                            (duration * 0.9).toLong(), video.durationUs)
+                        val sourcePos = if (sourceEnd == null) -1 else hits.binarySearch(sourceEnd)
+                        val sourceInterval = if (sourcePos > 0) hits[sourcePos] - hits[sourcePos - 1] else 0L
+                        val speed = if (musicInterval > 0 && sourceInterval > 0)
+                            (sourceInterval.toDouble() / musicInterval).coerceIn(0.9, 1.1) else 1.0
+                        val sourceLength = (duration * speed).toLong()
+                        val start = sourceEnd?.let { (it - sourceLength).coerceIn(0L,
+                            (video.durationUs - sourceLength).coerceAtLeast(0L)) }
+                            ?: ((video.durationUs - sourceLength) / 2L).coerceAtLeast(0L)
+                        plan += WaveCut(video.id, start, duration, speed)
                         at += duration
                         index++
                     }
-                    var view = s.addToMain(plan.map { it.first }, 0L)
+                    var view = s.addToMain(plan.map { it.id }, 0L)
                     view = s.setCanvas(3840u, 2160u)
                     val order = view.rows.first { it.kind == RowKind.MAIN }.clips.map { it.id }
                     require(order.size == plan.size) { "Could not create the montage clips" }
+                    val rates = org.json.JSONArray()
+                    order.forEachIndexed { i, id ->
+                        rates.put(JSONObject().put("op", "setClipSpeed").put("clipId", id)
+                            .put("speed", plan[i].speed).put("ripple", true))
+                    }
+                    if (rates.length() > 0) view = s.applyBatch(rates.toString())
                     order.forEachIndexed { i, id ->
                         val clip = view.rows.flatMap { it.clips }.first { it.id == id }
-                        val start = plan[i].second
-                        val duration = plan[i].third
-                        if (start > 0L) view = s.trim(id, true, start)
+                        val start = plan[i].start
+                        val duration = plan[i].duration
+                        val timelineStart = (start / plan[i].speed).toLong()
+                        if (timelineStart > 0L) view = s.trim(id, true, timelineStart)
                         val now = view.rows.flatMap { it.clips }.first { it.id == id }
                         val excess = now.durationUs - duration
                         if (excess > 0L) view = s.trim(id, false, -excess)
