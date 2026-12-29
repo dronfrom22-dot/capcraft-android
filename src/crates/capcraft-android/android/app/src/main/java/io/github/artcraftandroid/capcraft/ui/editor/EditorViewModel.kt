@@ -15,6 +15,7 @@ import io.github.artcraftandroid.capcraft.core.MobileSession
 import io.github.artcraftandroid.capcraft.core.RowKind
 import io.github.artcraftandroid.capcraft.core.RowView
 import io.github.artcraftandroid.capcraft.core.TimelineView
+import io.github.artcraftandroid.capcraft.core.detectBeats
 import io.github.artcraftandroid.capcraft.core.clearPlayback
 import io.github.artcraftandroid.capcraft.core.isPlaying
 import io.github.artcraftandroid.capcraft.core.pause
@@ -198,29 +199,44 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
     private fun startAiMontage(uris: List<Uri>) {
         val s = session ?: return
         viewModelScope.launch {
-            busy = "Building music montage"
+            busy = "Analyzing music and video sound"
             val result = withContext(Threads.commands) {
                 runCatching {
                     val media = uris.map { uri ->
                         val file = Media.importUri(getApplication(), path, uri)
-                        s.import(file.absolutePath)
+                        s.import(file.absolutePath) to file.absolutePath
                     }
-                    val music = media.filter { it.kind == "audio" }
+                    val music = media.filter { it.first.kind == "audio" }
                     require(music.size == 1) { "Select exactly one music file and your videos" }
-                    val videos = media.filter { it.kind == "video" && it.durationUs > 0L }
+                    val videos = media.filter { it.first.kind == "video" && it.first.durationUs > 0L }
                     require(videos.isNotEmpty()) { "Select at least one video" }
-                    val target = music.single().durationUs
+                    val target = music.single().first.durationUs
                     require(target > 0L) { "The music has no duration" }
+                    // Read the whole song once, and each video's original sound once.
+                    val beats = detectBeats(music.single().second, path, 0L, target, false)
+                    val sourceHits = videos.map { (video, file) ->
+                        if (video.hasAudio) detectBeats(file, path, 0L, video.durationUs, true)
+                        else emptyList()
+                    }
                     val lengths = listOf(2_000_000L, 3_000_000L, 1_600_000L, 2_500_000L)
-                    val plan = mutableListOf<Pair<String, Long>>()
-                    var remaining = target
+                    val plan = mutableListOf<Triple<String, Long, Long>>()
+                    var at = 0L
                     var index = 0
-                    while (remaining > 0L) {
-                        val video = videos[index % videos.size]
-                        val duration = minOf(video.durationUs, lengths[index % lengths.size], remaining)
-                        require(duration > 0L) { "A video has no usable duration" }
-                        plan += video.id to duration
-                        remaining -= duration
+                    while (at < target) {
+                        val (video, _) = videos[index % videos.size]
+                        val wanted = minOf(video.durationUs, lengths[index % lengths.size], target - at)
+                        val nearest = beats.minByOrNull { kotlin.math.abs(it - (at + wanted)) }
+                        val duration = if (nearest != null && nearest > at &&
+                            kotlin.math.abs(nearest - (at + wanted)) <= 400_000L &&
+                            nearest - at >= 600_000L && nearest - at <= video.durationUs
+                        ) nearest - at else wanted
+                        val maxStart = video.durationUs - duration
+                        val middle = maxStart / 2L
+                        val start = sourceHits[index % videos.size]
+                            .filter { it <= maxStart }
+                            .minByOrNull { kotlin.math.abs(it - middle) } ?: middle
+                        plan += Triple(video.id, start, duration)
+                        at += duration
                         index++
                     }
                     var view = s.addToMain(plan.map { it.first }, 0L)
@@ -229,13 +245,12 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                     require(order.size == plan.size) { "Could not create the montage clips" }
                     order.forEachIndexed { i, id ->
                         val clip = view.rows.flatMap { it.clips }.first { it.id == id }
-                        val spare = clip.durationUs - plan[i].second
-                        if (spare > 0L) {
-                            if (spare / 2L > 0L) view = s.trim(id, true, spare / 2L)
-                            val now = view.rows.flatMap { it.clips }.first { it.id == id }
-                            val excess = now.durationUs - plan[i].second
-                            if (excess > 0L) view = s.trim(id, false, -excess)
-                        }
+                        val start = plan[i].second
+                        val duration = plan[i].third
+                        if (start > 0L) view = s.trim(id, true, start)
+                        val now = view.rows.flatMap { it.clips }.first { it.id == id }
+                        val excess = now.durationUs - duration
+                        if (excess > 0L) view = s.trim(id, false, -excess)
                     }
                     val looks = listOf("concat.dissolve", "concat.zoom-transition", "capcraft.fade-white", "concat.slide", "concat.blur-dissolve", "concat.push")
                     val batch = org.json.JSONArray()
@@ -245,7 +260,7 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                                 .put("id", looks[i % looks.size]).put("duration", 0.4))))
                     }
                     if (batch.length() > 0) view = s.applyBatch(batch.toString())
-                    s.addAudio(music.single().id, 0L)
+                    s.addAudio(music.single().first.id, 0L)
                 }
             }
             busy = null
