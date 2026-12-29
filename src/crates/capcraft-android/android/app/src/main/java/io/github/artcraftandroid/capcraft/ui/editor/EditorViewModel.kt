@@ -219,10 +219,6 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                         if (video.hasAudio) montageWaveform(file, path, video.durationUs) else emptyList()
                     }
                     val beats = detectBeats(music.single().second, path, 0L, target, false)
-                    val sourceHits = videos.map { (video, file) ->
-                        if (video.hasAudio) detectBeats(file, path, 0L, video.durationUs, true)
-                        else emptyList()
-                    }
                     fun nearestHit(hits: List<Long>, wanted: Long, min: Long, max: Long): Long? {
                         if (min > max) return null
                         val from = hits.binarySearch(min).let { if (it >= 0) it else -it - 1 }
