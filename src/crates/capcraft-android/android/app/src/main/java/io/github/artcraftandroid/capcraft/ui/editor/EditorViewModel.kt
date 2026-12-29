@@ -250,8 +250,9 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                             (duration * 0.9).toLong(), video.durationUs)
                         val sourcePos = if (sourceEnd == null) -1 else hits.binarySearch(sourceEnd)
                         val sourceInterval = if (sourcePos > 0) hits[sourcePos] - hits[sourcePos - 1] else 0L
+                        val maxSpeed = minOf(1.1, video.durationUs.toDouble() / duration)
                         val speed = if (musicInterval > 0 && sourceInterval > 0)
-                            (sourceInterval.toDouble() / musicInterval).coerceIn(0.9, 1.1) else 1.0
+                            (sourceInterval.toDouble() / musicInterval).coerceIn(0.9, maxSpeed) else 1.0
                         val sourceLength = (duration * speed).toLong()
                         val start = sourceEnd?.let { (it - sourceLength).coerceIn(0L,
                             (video.durationUs - sourceLength).coerceAtLeast(0L)) }
