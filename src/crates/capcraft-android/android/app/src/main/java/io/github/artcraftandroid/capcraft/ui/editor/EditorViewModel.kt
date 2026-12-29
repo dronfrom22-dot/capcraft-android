@@ -276,8 +276,12 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                                     val correlation = if (songNorm > 1e-6 && norm > 1e-6)
                                         songCentered.indices.sumOf { songCentered[it] * centered[it] } / (songNorm * norm)
                                     else -1.0
-                                    val motionIndex = ((candidate + span / 2L).toDouble() / video.durationUs * activity.size).toInt().coerceIn(0, activity.lastIndex)
-                                    val score = correlation + activity[motionIndex] * 0.25 - kotlin.math.abs(rate - 1.0) * 0.05
+                                    val motionScore = if (activity.isEmpty()) 0.0 else {
+                                        val motionIndex = ((candidate + span / 2L).toDouble() / video.durationUs * activity.size)
+                                            .toInt().coerceIn(0, activity.lastIndex)
+                                        activity[motionIndex].toDouble()
+                                    }
+                                    val score = correlation + motionScore * 0.25 - kotlin.math.abs(rate - 1.0) * 0.05
                                     if (score > best) { best = score; start = candidate; speed = rate }
                                     if (limit - candidate < step) break
                                     candidate += step
