@@ -172,6 +172,8 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
     @Volatile var lastFrame: android.graphics.Bitmap? = null
 
     private var saveJob: Job? = null
+    // Media imported in this editing session, reused by the one-tap montage action.
+    private val montageSourceFiles = linkedSetOf<String>()
 
     fun open(incoming: List<Uri>, then: String? = null) {
         if (session != null) return
@@ -198,6 +200,21 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                 else -> addToMain(incoming, atEnd = true) { openTool(then) }
             }
         }
+    }
+
+    /** Uses the video and music files already imported into this open project. */
+    fun startAiMontageFromProject() {
+        val sources = synchronized(montageSourceFiles) { montageSourceFiles.toList() }
+        val app = getApplication<Application>()
+        val videos = sources.filter { path ->
+            runCatching { app.contentResolver.getType(Uri.fromFile(java.io.File(path)))?.startsWith("video/") == true }.getOrDefault(false)
+        }
+        // File URIs can be inspected reliably by the engine; classify from the imported media records instead.
+        if (sources.isEmpty()) {
+            message = "Add video clips and one music track first"
+            return
+        }
+        startAiMontage(sources.map { Uri.fromFile(java.io.File(it)) })
     }
 
     /** Builds a full-length, editable music montage from all selected videos and one audio file. */
@@ -606,7 +623,9 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                 runCatching {
                     val ids = uris.map { uri ->
                         val file = Media.importUri(getApplication(), path, uri)
-                        s.import(file.absolutePath).id
+                        val info = s.import(file.absolutePath)
+                        if (info.kind == "video") synchronized(montageSourceFiles) { montageSourceFiles.add(file.absolutePath) }
+                        info.id
                     }
                     val at = if (atEnd) (timeline?.durationUs ?: 0L) else playhead
                     s.addToMain(ids, at)
@@ -659,8 +678,10 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
             val result = withContext(Threads.commands) {
                 runCatching {
                     val file = Media.importUri(getApplication(), path, uri)
-                    if (asAudio) s.addAudio(s.importSound(file.absolutePath).id, playhead)
-                    else s.addOverlay(s.import(file.absolutePath).id, playhead)
+                    if (asAudio) {
+                        synchronized(montageSourceFiles) { montageSourceFiles.add(file.absolutePath) }
+                        s.addAudio(s.importSound(file.absolutePath).id, playhead)
+                    } else s.addOverlay(s.import(file.absolutePath).id, playhead)
                 }
             }
             busy = null
