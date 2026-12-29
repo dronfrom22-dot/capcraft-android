@@ -297,8 +297,10 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                     require(audio.durationUs > 0) { "Music duration is unavailable" }
                     val sources = videos.map { uri ->
                         val file = Media.importUri(getApplication(), path, uri)
-                        s.import(file.absolutePath)
-                    }.filter { it.durationUs > 0 }
+                        s.import(file.absolutePath) to file.absolutePath
+                    }.filter { it.first.durationUs > 0 }
+                    val motion = sources.associate { (source, file) -> source.id to montageMotion(file, source.durationUs) }
+                    val media = sources.map { it.first }
                     require(sources.isNotEmpty()) { "No usable videos" }
                     val target = audio.durationUs
                     val sequence = mutableListOf<String>()
@@ -306,7 +308,7 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                     var cursor = 0L
                     var index = 0
                     while (cursor < target) {
-                        val source = sources[index % sources.size]
+                        val source = media[index % media.size]
                         val proposed = cursor + minOf(3_000_000L, source.durationUs, target - cursor)
                         val cut = beats.minByOrNull { kotlin.math.abs(it - proposed) }
                             ?.takeIf { kotlin.math.abs(it - proposed) <= 500_000L && it > cursor + 400_000L && it - cursor <= source.durationUs }
@@ -321,7 +323,8 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                     ids.forEachIndexed { n, id ->
                         var clip = view.rows.flatMap { it.clips }.first { it.id == id }
                         val spare = (clip.durationUs - durations[n]).coerceAtLeast(0L)
-                        val offset = if (spare > 0) ((n * 1_700_000L) % (spare + 1)) else 0L
+                        val candidates = motion[sequence[n]].orEmpty().filter { it.first <= spare }
+                        val offset = candidates.maxByOrNull { it.second }?.first ?: 0L
                         if (offset > 0) view = s.trim(id, true, offset)
                         clip = view.rows.flatMap { it.clips }.first { it.id == id }
                         val wanted = minOf(durations[n], clip.durationUs)
@@ -345,6 +348,42 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
             busy = null
             result.onSuccess { timeline = it; scheduleSave(); message = "Music montage created" }.onFailure { fail(it) }
         }
+    }
+
+    /** Low-resolution frame differences locate active source moments without full-frame analysis. */
+    private fun montageMotion(path: String, duration: Long): List<Pair<Long, Double>> {
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(path)
+            val step = maxOf(500_000L, duration / 120)
+            val scores = mutableListOf<Pair<Long, Double>>()
+            var previous: IntArray? = null
+            var time = 0L
+            while (time < duration) {
+                val frame = retriever.getFrameAtTime(time, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                if (frame != null) {
+                    val small = android.graphics.Bitmap.createScaledBitmap(frame, 32, 18, true)
+                    val pixels = IntArray(32 * 18)
+                    small.getPixels(pixels, 0, 32, 0, 0, 32, 18)
+                    if (small !== frame) small.recycle()
+                    frame.recycle()
+                    previous?.let { old ->
+                        var difference = 0L
+                        for (i in pixels.indices) {
+                            val a = pixels[i]
+                            val b = old[i]
+                            difference += kotlin.math.abs(android.graphics.Color.red(a) - android.graphics.Color.red(b))
+                            difference += kotlin.math.abs(android.graphics.Color.green(a) - android.graphics.Color.green(b))
+                            difference += kotlin.math.abs(android.graphics.Color.blue(a) - android.graphics.Color.blue(b))
+                        }
+                        scores.add((time - step).coerceAtLeast(0L) to difference.toDouble())
+                    }
+                    previous = pixels
+                }
+                time += step
+            }
+            scores
+        } finally { retriever.release() }
     }
 
     /** The frame shaped to the photo at the playhead, the longer side at 1920, and the export a picture. */
