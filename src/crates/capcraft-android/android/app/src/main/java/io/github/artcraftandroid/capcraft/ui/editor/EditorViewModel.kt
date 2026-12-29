@@ -188,8 +188,72 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                 incoming.isEmpty() -> {}
                 then == "collage" -> startCollage(incoming)
                 then == "autocut" -> startAutoCut(incoming)
+                then == "ai_montage" -> startAiMontage(incoming)
                 else -> addToMain(incoming, atEnd = true) { openTool(then) }
             }
+        }
+    }
+
+    /** Builds a full-length, editable music montage from all selected videos and one audio file. */
+    private fun startAiMontage(uris: List<Uri>) {
+        val s = session ?: return
+        viewModelScope.launch {
+            busy = "Building music montage"
+            val result = withContext(Threads.commands) {
+                runCatching {
+                    val media = uris.map { uri ->
+                        val file = Media.importUri(getApplication(), path, uri)
+                        s.import(file.absolutePath)
+                    }
+                    val music = media.filter { it.kind == "audio" }
+                    require(music.size == 1) { "Select exactly one music file and your videos" }
+                    val videos = media.filter { it.kind == "video" && it.durationUs > 0L }
+                    require(videos.isNotEmpty()) { "Select at least one video" }
+                    val target = music.single().durationUs
+                    require(target > 0L) { "The music has no duration" }
+                    val lengths = listOf(2_000_000L, 3_000_000L, 1_600_000L, 2_500_000L)
+                    val plan = mutableListOf<Pair<String, Long>>()
+                    var remaining = target
+                    var index = 0
+                    while (remaining > 0L) {
+                        val video = videos[index % videos.size]
+                        val duration = minOf(video.durationUs, lengths[index % lengths.size], remaining)
+                        require(duration > 0L) { "A video has no usable duration" }
+                        plan += video.id to duration
+                        remaining -= duration
+                        index++
+                    }
+                    var view = s.addToMain(plan.map { it.first }, 0L)
+                    view = s.setCanvas(3840u, 2160u)
+                    val order = view.rows.first { it.kind == RowKind.MAIN }.clips.map { it.id }
+                    require(order.size == plan.size) { "Could not create the montage clips" }
+                    order.forEachIndexed { i, id ->
+                        val clip = view.rows.flatMap { it.clips }.first { it.id == id }
+                        val spare = clip.durationUs - plan[i].second
+                        if (spare > 0L) {
+                            if (spare / 2L > 0L) view = s.trim(id, true, spare / 2L)
+                            val now = view.rows.flatMap { it.clips }.first { it.id == id }
+                            val excess = now.durationUs - plan[i].second
+                            if (excess > 0L) view = s.trim(id, false, -excess)
+                        }
+                    }
+                    val looks = listOf("concat.dissolve", "concat.zoom-transition", "capcraft.fade-white", "concat.slide", "concat.blur-dissolve", "concat.push")
+                    val batch = org.json.JSONArray()
+                    view.rows.first { it.kind == RowKind.MAIN }.clips.drop(1).forEachIndexed { i, c ->
+                        batch.put(JSONObject().put("op", "updateClip").put("clipId", c.id)
+                            .put("patch", JSONObject().put("transitionIn", JSONObject()
+                                .put("id", looks[i % looks.size]).put("duration", 0.4))))
+                    }
+                    if (batch.length() > 0) view = s.applyBatch(batch.toString())
+                    s.addAudio(music.single().id, 0L)
+                }
+            }
+            busy = null
+            result.onSuccess { v ->
+                timeline = v
+                scheduleSave()
+                message = "Music montage ready — edit and export in 4K"
+            }.onFailure { fail(it) }
         }
     }
 
