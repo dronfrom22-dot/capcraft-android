@@ -624,7 +624,7 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                     val ids = uris.map { uri ->
                         val file = Media.importUri(getApplication(), path, uri)
                         val info = s.import(file.absolutePath)
-                        if (info.kind == "video") synchronized(montageSourceFiles) { montageSourceFiles.add(file.absolutePath) }
+                        if (info.kind == "video" || info.kind == "audio") synchronized(montageSourceFiles) { montageSourceFiles.add(file.absolutePath) }
                         info.id
                     }
                     val at = if (atEnd) (timeline?.durationUs ?: 0L) else playhead
