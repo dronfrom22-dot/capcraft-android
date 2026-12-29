@@ -281,6 +281,7 @@ fun HomeScreen(
 
     /** The tool the next picked media is for (a shortcut), or null for a plain new project. */
     var tool by remember { mutableStateOf<String?>(null) }
+    var montageVideos by remember { mutableStateOf<List<Uri>>(emptyList()) }
 
     fun startProject(uris: List<Uri>, then: String?) {
         if (uris.isEmpty()) return
@@ -293,6 +294,12 @@ fun HomeScreen(
             }.onSuccess { edit(it.path, uris, then) }
                 .onFailure { message = it.userMessage }
         }
+    }
+
+    val montageMusic = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { music ->
+        val videos = montageVideos
+        montageVideos = emptyList()
+        if (music != null && videos.isNotEmpty()) startProject(videos + music, "ai_montage")
     }
 
     // Files shared to the app become a project of their own.
@@ -310,7 +317,10 @@ fun HomeScreen(
         io.github.artcraftandroid.capcraft.ui.common.MediaPick.open(kinds, multiple = true, onCancel = { tool = null }) { uris ->
             val then = tool
             tool = null
-            startProject(uris, then)
+            if (then == "ai_montage") {
+                montageVideos = uris
+                montageMusic.launch(arrayOf("audio/*"))
+            } else startProject(uris, then)
         }
     fun newVideo() = pick(io.github.artcraftandroid.capcraft.ui.common.MediaKinds.BOTH)
     fun shortcut(id: String, videoOnly: Boolean) {

@@ -188,6 +188,7 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                 incoming.isEmpty() -> {}
                 then == "collage" -> startCollage(incoming)
                 then == "autocut" -> startAutoCut(incoming)
+                then == "ai_montage" -> startAiMontage(incoming.dropLast(1), incoming.last())
                 else -> addToMain(incoming, atEnd = true) { openTool(then) }
             }
         }
@@ -280,6 +281,109 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                 message = "Your video is ready - change anything you like"
             }.onFailure { fail(it) }
         }
+    }
+
+    /** First editable music montage; all selected videos remain in the project. */
+    private fun startAiMontage(videos: List<Uri>, music: Uri) {
+        val s = session ?: return
+        viewModelScope.launch {
+            busy = "Creating music montage"
+            val result = withContext(Threads.commands) {
+                runCatching {
+                    require(videos.isNotEmpty()) { "Select at least one video" }
+                    val musicFile = Media.importUri(getApplication(), path, music)
+                    val audio = s.importSound(musicFile.absolutePath)
+                    val beats = s.montageBeats(musicFile.absolutePath).filter { it > 0 && it < audio.durationUs }
+                    require(audio.durationUs > 0) { "Music duration is unavailable" }
+                    val sources = videos.map { uri ->
+                        val file = Media.importUri(getApplication(), path, uri)
+                        s.import(file.absolutePath) to file.absolutePath
+                    }.filter { it.first.durationUs > 0 }
+                    val motion = sources.associate { (source, file) -> source.id to montageMotion(file, source.durationUs) }
+                    val media = sources.map { it.first }
+                    require(sources.isNotEmpty()) { "No usable videos" }
+                    val target = audio.durationUs
+                    val sequence = mutableListOf<String>()
+                    val durations = mutableListOf<Long>()
+                    var cursor = 0L
+                    var index = 0
+                    while (cursor < target) {
+                        val source = media[index % media.size]
+                        val proposed = cursor + minOf(3_000_000L, source.durationUs, target - cursor)
+                        val cut = beats.minByOrNull { kotlin.math.abs(it - proposed) }
+                            ?.takeIf { kotlin.math.abs(it - proposed) <= 500_000L && it > cursor + 400_000L && it - cursor <= source.durationUs }
+                            ?: proposed
+                        sequence.add(source.id)
+                        durations.add(cut - cursor)
+                        cursor = cut
+                        index++
+                    }
+                    var view = s.addToMain(sequence, 0L)
+                    val ids = view.rows.first { it.kind == RowKind.MAIN }.clips.map { it.id }
+                    ids.forEachIndexed { n, id ->
+                        var clip = view.rows.flatMap { it.clips }.first { it.id == id }
+                        val spare = (clip.durationUs - durations[n]).coerceAtLeast(0L)
+                        val candidates = motion[sequence[n]].orEmpty().filter { it.first <= spare }
+                        val offset = candidates.maxByOrNull { it.second }?.first ?: 0L
+                        if (offset > 0) view = s.trim(id, true, offset)
+                        clip = view.rows.flatMap { it.clips }.first { it.id == id }
+                        val wanted = minOf(durations[n], clip.durationUs)
+                        if (clip.durationUs > wanted) view = s.trim(id, false, wanted - clip.durationUs)
+                    }
+                    val transitions = listOf("concat.dissolve", "concat.zoom-transition", "concat.slide", "concat.blur-dissolve")
+                    val batch = JSONArray()
+                    view.rows.first { it.kind == RowKind.MAIN }.clips.drop(1).forEachIndexed { index, clip ->
+                        batch.put(JSONObject().put("op", "updateClip").put("clipId", clip.id)
+                            .put("patch", JSONObject().put("transitionIn", JSONObject()
+                                .put("id", transitions[index % transitions.size]).put("duration", 0.3))))
+                    }
+                    if (batch.length() > 0) view = s.applyBatch(batch.toString())
+                    val main = view.rows.first { it.kind == RowKind.MAIN }
+                    view = s.applyBatch(JSONArray().put(JSONObject().put("op", "setTrackFlag")
+                        .put("trackId", main.trackId).put("flag", "muted").put("value", true)).toString())
+                    view = s.addAudio(audio.id, 0L)
+                    s.setCanvas(3840u, 2160u)
+                }
+            }
+            busy = null
+            result.onSuccess { timeline = it; scheduleSave(); message = "Music montage created" }.onFailure { fail(it) }
+        }
+    }
+
+    /** Low-resolution frame differences locate active source moments without full-frame analysis. */
+    private fun montageMotion(path: String, duration: Long): List<Pair<Long, Double>> {
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(path)
+            val step = maxOf(500_000L, duration / 120)
+            val scores = mutableListOf<Pair<Long, Double>>()
+            var previous: IntArray? = null
+            var time = 0L
+            while (time < duration) {
+                val frame = retriever.getFrameAtTime(time, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                if (frame != null) {
+                    val small = android.graphics.Bitmap.createScaledBitmap(frame, 32, 18, true)
+                    val pixels = IntArray(32 * 18)
+                    small.getPixels(pixels, 0, 32, 0, 0, 32, 18)
+                    if (small !== frame) small.recycle()
+                    frame.recycle()
+                    previous?.let { old ->
+                        var difference = 0L
+                        for (i in pixels.indices) {
+                            val a = pixels[i]
+                            val b = old[i]
+                            difference += kotlin.math.abs(android.graphics.Color.red(a) - android.graphics.Color.red(b))
+                            difference += kotlin.math.abs(android.graphics.Color.green(a) - android.graphics.Color.green(b))
+                            difference += kotlin.math.abs(android.graphics.Color.blue(a) - android.graphics.Color.blue(b))
+                        }
+                        scores.add((time - step).coerceAtLeast(0L) to difference.toDouble())
+                    }
+                    previous = pixels
+                }
+                time += step
+            }
+            scores
+        } finally { retriever.release() }
     }
 
     /** The frame shaped to the photo at the playhead, the longer side at 1920, and the export a picture. */

@@ -550,6 +550,13 @@ impl MobileSession {
         Ok(())
     }
 
+    /// Detects music beats in microseconds for the automatic montage.
+    pub fn montage_beats(&self, path: String) -> Result<Vec<i64>, MobileError> {
+        let beats = concat_project::auto_montage::decode_music_beats(std::path::Path::new(&path))
+            ?;
+        Ok(beats.into_iter().map(micros).collect())
+    }
+
     /// Reads a file and adds it to the bin, without placing it anywhere.
     /// A file already in the bin is answered with its existing entry.
     pub fn import(&self, path: String) -> Result<MediaInfo, MobileError> {

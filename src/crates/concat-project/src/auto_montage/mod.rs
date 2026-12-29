@@ -484,6 +484,17 @@ fn detects_audio_beats() {
 
 /// Estimates normalized audio peak strengths at detected beat positions.
 /// Decodes a music file and measures the energy at each detected beat.
+pub fn decode_music_beats(path: &std::path::Path) -> Result<Vec<f64>, String> {
+    use concat_media::{AudioDecoder, AudioOptions, SampleFormat};
+    let options = AudioOptions {
+        start: None, duration: None, filters: Vec::new(), rate: 22_050,
+        channels: 1, format: SampleFormat::F32, stream: None,
+    };
+    let mut decoder = AudioDecoder::open(path, &options).map_err(|e| e.to_string())?;
+    let samples = decoder.collect_f32().map_err(|e| e.to_string())?;
+    Ok(detect_beats(&samples, decoder.rate() as usize))
+}
+
 pub fn analyze_music_beats(
     path: &std::path::Path,
     beats: &[f64],
