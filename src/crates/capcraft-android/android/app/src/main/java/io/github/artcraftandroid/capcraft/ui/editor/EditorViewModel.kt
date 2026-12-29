@@ -284,6 +284,18 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                                 }
                             }
                         }
+                        if (!best.isFinite() && activity.isNotEmpty()) {
+                            val span = (duration * speed).toLong().coerceAtMost(video.durationUs)
+                            val limit = (video.durationUs - span).coerceAtLeast(0L)
+                            val candidates = (0 until activity.size).map { j ->
+                                limit * j / maxOf(1, activity.size - 1)
+                            }
+                            start = candidates.maxByOrNull { candidate ->
+                                val j = ((candidate + span / 2L).toDouble() / video.durationUs * activity.size)
+                                    .toInt().coerceIn(0, activity.lastIndex)
+                                activity[j]
+                            } ?: 0L
+                        }
                         plan += WaveCut(video.id, start, duration, speed)
                         at += duration
                         index++
