@@ -16,6 +16,7 @@ import io.github.artcraftandroid.capcraft.core.RowKind
 import io.github.artcraftandroid.capcraft.core.RowView
 import io.github.artcraftandroid.capcraft.core.TimelineView
 import io.github.artcraftandroid.capcraft.core.detectBeats
+import io.github.artcraftandroid.capcraft.core.montageWaveform
 import io.github.artcraftandroid.capcraft.core.clearPlayback
 import io.github.artcraftandroid.capcraft.core.isPlaying
 import io.github.artcraftandroid.capcraft.core.pause
@@ -213,6 +214,10 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                     val target = music.single().first.durationUs
                     require(target > 0L) { "The music has no duration" }
                     // Read the whole song once, and each video's original sound once.
+                    val songWave = montageWaveform(music.single().second, path, target)
+                    val videoWaves = videos.map { (video, file) ->
+                        if (video.hasAudio) montageWaveform(file, path, video.durationUs) else emptyList()
+                    }
                     val beats = detectBeats(music.single().second, path, 0L, target, false)
                     val sourceHits = videos.map { (video, file) ->
                         if (video.hasAudio) detectBeats(file, path, 0L, video.durationUs, true)
@@ -241,22 +246,44 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                             kotlin.math.abs(nearest - (at + wanted)) <= 400_000L &&
                             nearest - at >= 600_000L && nearest - at <= video.durationUs
                         ) nearest - at else wanted
-                        val hits = sourceHits[index % videos.size]
-                        val musicEnd = nearestHit(beats, at + duration, at + 1L, target)
-                        val musicPos = if (musicEnd == null) -1 else beats.binarySearch(musicEnd)
-                        val musicInterval = if (musicPos > 0) beats[musicPos] - beats[musicPos - 1] else 0L
-                        // Match local onset spacing, not just one loudness peak.
-                        val sourceEnd = nearestHit(hits, video.durationUs / 2L,
-                            (duration * 0.9).toLong(), video.durationUs)
-                        val sourcePos = if (sourceEnd == null) -1 else hits.binarySearch(sourceEnd)
-                        val sourceInterval = if (sourcePos > 0) hits[sourcePos] - hits[sourcePos - 1] else 0L
-                        val maxSpeed = minOf(1.1, video.durationUs.toDouble() / duration)
-                        val speed = if (musicInterval > 0 && sourceInterval > 0)
-                            (sourceInterval.toDouble() / musicInterval).coerceIn(0.9, maxSpeed) else 1.0
-                        val sourceLength = (duration * speed).toLong()
-                        val start = sourceEnd?.let { (it - sourceLength).coerceIn(0L,
-                            (video.durationUs - sourceLength).coerceAtLeast(0L)) }
-                            ?: ((video.durationUs - sourceLength) / 2L).coerceAtLeast(0L)
+                        val wave = videoWaves[index % videos.size]
+                        // Compare the entire cut envelope, including quiet and loud passages.
+                        // Search source positions and playback rates; retain editable speed.
+                        val maxSpeed = minOf(1.25, video.durationUs.toDouble() / duration)
+                        var speed = 1.0
+                        var start = ((video.durationUs - duration) / 2L).coerceAtLeast(0L)
+                        var best = Double.NEGATIVE_INFINITY
+                        if (wave.isNotEmpty() && songWave.isNotEmpty() && maxSpeed >= 0.75) {
+                            val count = minOf(80, (duration / 10_000L).toInt()).coerceAtLeast(2)
+                            val songValues = (0 until count).map { j ->
+                                songWave[((at + duration * j / count) / 10_000L).toInt().coerceIn(0, songWave.lastIndex)].toDouble()
+                            }
+                            val songMean = songValues.average()
+                            val songCentered = songValues.map { it - songMean }
+                            val songNorm = kotlin.math.sqrt(songCentered.sumOf { it * it })
+                            for (rateStep in 75..(maxSpeed * 100).toInt() step 5) {
+                                val rate = rateStep / 100.0
+                                val span = (duration * rate).toLong()
+                                val limit = (video.durationUs - span).coerceAtLeast(0L)
+                                var candidate = 0L
+                                val step = maxOf(100_000L, limit / 300L)
+                                while (candidate <= limit) {
+                                    val values = (0 until count).map { j ->
+                                        wave[((candidate + span * j / count) / 10_000L).toInt().coerceIn(0, wave.lastIndex)].toDouble()
+                                    }
+                                    val mean = values.average()
+                                    val centered = values.map { it - mean }
+                                    val norm = kotlin.math.sqrt(centered.sumOf { it * it })
+                                    val correlation = if (songNorm > 1e-6 && norm > 1e-6)
+                                        songCentered.indices.sumOf { songCentered[it] * centered[it] } / (songNorm * norm)
+                                    else -1.0
+                                    val score = correlation - kotlin.math.abs(rate - 1.0) * 0.05
+                                    if (score > best) { best = score; start = candidate; speed = rate }
+                                    if (limit - candidate < step) break
+                                    candidate += step
+                                }
+                            }
+                        }
                         plan += WaveCut(video.id, start, duration, speed)
                         at += duration
                         index++
