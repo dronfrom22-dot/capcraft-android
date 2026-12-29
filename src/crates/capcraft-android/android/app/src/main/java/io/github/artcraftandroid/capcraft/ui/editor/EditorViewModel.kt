@@ -299,14 +299,26 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                         s.import(file.absolutePath)
                     }.filter { it.durationUs > 0 }
                     require(sources.isNotEmpty()) { "No usable videos" }
-                    var view = s.addToMain(sources.map { it.id }, 0L)
+                    val target = audio.durationUs
+                    val sequence = mutableListOf<String>()
+                    var remaining = target
+                    var index = 0
+                    while (remaining > 0) {
+                        val source = sources[index % sources.size]
+                        sequence.add(source.id)
+                        remaining -= minOf(source.durationUs, target)
+                        index++
+                    }
+                    var view = s.addToMain(sequence, 0L)
                     val ids = view.rows.first { it.kind == RowKind.MAIN }.clips.map { it.id }
-                    ids.forEachIndexed { index, id ->
+                    var left = target
+                    ids.forEach { id ->
                         val clip = view.rows.flatMap { it.clips }.first { it.id == id }
-                        val wanted = minOf(clip.durationUs, audio.durationUs / ids.size)
-                        if (clip.durationUs > wanted) {
+                        val wanted = minOf(clip.durationUs, left)
+                        if (wanted > 0 && clip.durationUs > wanted) {
                             view = s.trim(id, false, wanted - clip.durationUs)
                         }
+                        left -= wanted
                     }
                     val transitions = listOf("concat.dissolve", "concat.zoom-transition", "concat.slide", "concat.blur-dissolve")
                     val batch = JSONArray()
