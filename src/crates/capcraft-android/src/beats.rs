@@ -40,6 +40,16 @@ pub fn detect_beats(
         .collect())
 }
 
+/// Normalized waveform envelope at 10 ms resolution for montage matching.
+#[uniffi::export]
+pub fn montage_waveform(path: String, project: String, duration_us: i64) -> Result<Vec<f32>, MobileError> {
+    let peaks = concat_host::media::peaks(&path, None,
+        (!project.is_empty()).then_some(project.as_str()))?;
+    let values = envelope(&peaks, 0.0, seconds(duration_us).max(0.0));
+    let scale = values.iter().copied().fold(0.001_f32, f32::max);
+    Ok(values.into_iter().map(|v| (v / scale).clamp(0.0, 1.0)).collect())
+}
+
 /// The loudest sample of each frame from `from` to `to`, in 0..1.
 fn envelope(peaks: &Peaks, from: f64, to: f64) -> Vec<f32> {
     let frames = ((to - from) / FRAME).floor().max(0.0) as usize;
