@@ -188,6 +188,7 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                 incoming.isEmpty() -> {}
                 then == "collage" -> startCollage(incoming)
                 then == "autocut" -> startAutoCut(incoming)
+                then == "ai_montage" -> startAiMontage(incoming.dropLast(1), incoming.last())
                 else -> addToMain(incoming, atEnd = true) { openTool(then) }
             }
         }
@@ -279,6 +280,51 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                 scheduleSave()
                 message = "Your video is ready - change anything you like"
             }.onFailure { fail(it) }
+        }
+    }
+
+    /** First editable music montage; all selected videos remain in the project. */
+    private fun startAiMontage(videos: List<Uri>, music: Uri) {
+        val s = session ?: return
+        viewModelScope.launch {
+            busy = "Creating music montage"
+            val result = withContext(Threads.commands) {
+                runCatching {
+                    require(videos.isNotEmpty()) { "Select at least one video" }
+                    val musicFile = Media.importUri(getApplication(), path, music)
+                    val audio = s.importSound(musicFile.absolutePath)
+                    require(audio.durationUs > 0) { "Music duration is unavailable" }
+                    val sources = videos.map { uri ->
+                        val file = Media.importUri(getApplication(), path, uri)
+                        s.import(file.absolutePath)
+                    }.filter { it.durationUs > 0 }
+                    require(sources.isNotEmpty()) { "No usable videos" }
+                    var view = s.addToMain(sources.map { it.id }, 0L)
+                    val ids = view.rows.first { it.kind == RowKind.MAIN }.clips.map { it.id }
+                    ids.forEachIndexed { index, id ->
+                        val clip = view.rows.flatMap { it.clips }.first { it.id == id }
+                        val wanted = minOf(clip.durationUs, audio.durationUs / ids.size)
+                        if (clip.durationUs > wanted) {
+                            view = s.trim(id, false, wanted - clip.durationUs)
+                        }
+                    }
+                    val transitions = listOf("concat.dissolve", "concat.zoom-transition", "concat.slide", "concat.blur-dissolve")
+                    val batch = JSONArray()
+                    view.rows.first { it.kind == RowKind.MAIN }.clips.drop(1).forEachIndexed { index, clip ->
+                        batch.put(JSONObject().put("op", "updateClip").put("clipId", clip.id)
+                            .put("patch", JSONObject().put("transitionIn", JSONObject()
+                                .put("id", transitions[index % transitions.size]).put("duration", 0.3))))
+                    }
+                    if (batch.length() > 0) view = s.applyBatch(batch.toString())
+                    val main = view.rows.first { it.kind == RowKind.MAIN }
+                    view = s.applyBatch(JSONArray().put(JSONObject().put("op", "setTrackFlag")
+                        .put("trackId", main.trackId).put("flag", "muted").put("value", true)).toString())
+                    view = s.addAudio(audio.id, 0L)
+                    s.setCanvas(3840u, 2160u)
+                }
+            }
+            busy = null
+            result.onSuccess { timeline = it; scheduleSave(); message = "Music montage created" }.onFailure { fail(it) }
         }
     }
 
