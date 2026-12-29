@@ -218,6 +218,14 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                         if (video.hasAudio) detectBeats(file, path, 0L, video.durationUs, true)
                         else emptyList()
                     }
+                    fun nearestHit(hits: List<Long>, wanted: Long, limit: Long): Long? {
+                        val count = hits.binarySearch(limit).let { if (it >= 0) it + 1 else -it - 1 }
+                        if (count == 0) return null
+                        val pos = hits.subList(0, count).binarySearch(wanted).let { if (it >= 0) it else -it - 1 }
+                        val right = hits.getOrNull(pos)?.takeIf { pos < count }
+                        val left = hits.getOrNull(pos - 1)
+                        return listOfNotNull(left, right).minByOrNull { kotlin.math.abs(it - wanted) }
+                    }
                     val lengths = listOf(2_000_000L, 3_000_000L, 1_600_000L, 2_500_000L)
                     val plan = mutableListOf<Triple<String, Long, Long>>()
                     var at = 0L
@@ -225,16 +233,14 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                     while (at < target) {
                         val (video, _) = videos[index % videos.size]
                         val wanted = minOf(video.durationUs, lengths[index % lengths.size], target - at)
-                        val nearest = beats.minByOrNull { kotlin.math.abs(it - (at + wanted)) }
+                        val nearest = nearestHit(beats, at + wanted, target)
                         val duration = if (nearest != null && nearest > at &&
                             kotlin.math.abs(nearest - (at + wanted)) <= 400_000L &&
                             nearest - at >= 600_000L && nearest - at <= video.durationUs
                         ) nearest - at else wanted
                         val maxStart = video.durationUs - duration
                         val middle = maxStart / 2L
-                        val start = sourceHits[index % videos.size]
-                            .filter { it <= maxStart }
-                            .minByOrNull { kotlin.math.abs(it - middle) } ?: middle
+                        val start = nearestHit(sourceHits[index % videos.size], middle, maxStart) ?: middle
                         plan += Triple(video.id, start, duration)
                         at += duration
                         index++
