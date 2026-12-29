@@ -201,7 +201,7 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
     }
 
     /** Builds a full-length, editable music montage from all selected videos and one audio file. */
-    private fun startAiMontage(uris: List<Uri>) {
+    fun startAiMontage(uris: List<Uri>) {
         val s = session ?: return
         viewModelScope.launch {
             busy = "Analyzing music and video sound"
