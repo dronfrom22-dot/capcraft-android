@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -83,6 +85,9 @@ fun EditorScreen(path: String, incoming: List<Uri>, then: String? = null, close:
     val app = LocalContext.current.applicationContext as Application
     val vm: EditorViewModel = viewModel(key = path, factory = EditorViewModel.Factory(app, path))
     val scope = rememberCoroutineScope()
+    val montagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.startAiMontage(uris)
+    }
     var exporting by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.open(incoming, then) }
     // the picker marks what this project holds already
@@ -154,7 +159,7 @@ fun EditorScreen(path: String, incoming: List<Uri>, then: String? = null, close:
     val density = androidx.compose.ui.platform.LocalDensity.current
     Box(Modifier.fillMaxSize().background(Palette.EditorTop)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            TopBar(vm = vm, onClose = ::leave, onExport = ::export)
+            TopBar(vm = vm, onClose = ::leave, onExport = ::export, onAutoMontage = { montagePicker.launch(arrayOf("video/*", "audio/*")) })
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 // the preview and the timeline share what the bars leave, about 60:40
                 val free = maxHeight - EditorMetrics.PlayBarHeight
@@ -202,7 +207,7 @@ object EditorMetrics {
 }
 
 @Composable
-private fun TopBar(vm: EditorViewModel, onClose: () -> Unit, onExport: () -> Unit) {
+private fun TopBar(vm: EditorViewModel, onClose: () -> Unit, onExport: () -> Unit, onAutoMontage: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().height(EditorMetrics.TopBarHeight).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -213,6 +218,9 @@ private fun TopBar(vm: EditorViewModel, onClose: () -> Unit, onExport: () -> Uni
         // finding a tool by its name, beside the close button as the reference has it
         Box(Modifier.size(44.dp, 50.dp).clickable { vm.stop(); vm.toolSearch = true }, contentAlignment = Alignment.Center) {
             Glyph(LucideIcons.Search, Palette.DockText, size = 24.dp, description = "Find a tool")
+        }
+        Box(Modifier.height(32.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Chip).clickable(onClick = onAutoMontage).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+            Text("Auto montage", style = Type.BodyStrong.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold))
         }
         Spacer(Modifier.weight(1f))
         val t = vm.timeline
