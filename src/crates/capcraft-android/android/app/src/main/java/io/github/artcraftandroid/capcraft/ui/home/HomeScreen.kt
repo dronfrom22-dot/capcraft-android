@@ -295,6 +295,11 @@ fun HomeScreen(
         }
     }
 
+    // The AI montage needs videos and a separate music file in the same selection.
+    val montagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) startProject(uris, "ai_montage")
+    }
+
     // Files shared to the app become a project of their own.
     LaunchedEffect(shared) {
         if (shared.isNotEmpty()) {
@@ -314,6 +319,10 @@ fun HomeScreen(
         }
     fun newVideo() = pick(io.github.artcraftandroid.capcraft.ui.common.MediaKinds.BOTH)
     fun shortcut(id: String, videoOnly: Boolean) {
+        if (id == "ai_montage") {
+            montagePicker.launch(arrayOf("video/*", "audio/*"))
+            return
+        }
         tool = id
         pick(if (videoOnly) io.github.artcraftandroid.capcraft.ui.common.MediaKinds.VIDEO else io.github.artcraftandroid.capcraft.ui.common.MediaKinds.BOTH)
     }
