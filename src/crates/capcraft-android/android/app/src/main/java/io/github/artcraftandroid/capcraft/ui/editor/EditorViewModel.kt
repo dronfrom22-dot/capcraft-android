@@ -191,7 +191,10 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                 incoming.isEmpty() -> {}
                 then == "collage" -> startCollage(incoming)
                 then == "autocut" -> startAutoCut(incoming)
-                then == "ai_montage" -> startAiMontage(incoming)
+                then == "ai_montage" || (
+                    incoming.any { getApplication<Application>().contentResolver.getType(it)?.startsWith("audio/") == true } &&
+                    incoming.any { getApplication<Application>().contentResolver.getType(it)?.startsWith("video/") == true }
+                ) -> startAiMontage(incoming)
                 else -> addToMain(incoming, atEnd = true) { openTool(then) }
             }
         }
