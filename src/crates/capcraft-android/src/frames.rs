@@ -71,6 +71,35 @@ pub fn waveform(
         .collect())
 }
 
+
+/// Approximate visual activity over the whole source, from adjacent downscaled frames.
+#[uniffi::export]
+pub fn montage_motion(path: String, duration_us: i64) -> Result<Vec<f32>, MobileError> {
+    let count = ((duration_us.max(1) as u64 / 250_000).clamp(2, 240)) as usize;
+    let mut previous: Option<Picture> = None;
+    let mut scores = Vec::with_capacity(count);
+    for i in 0..count {
+        let at = (duration_us.max(0) as f64 * i as f64 / count as f64) / 1_000_000.0;
+        let frame = Picture::of(concat_host::media::still_at(&path, at, 64)?);
+        let score = previous.as_ref().map(|p| {
+            let n = p.rgba.len().min(frame.rgba.len());
+            if n < 4 { return 0.0; }
+            let mut sum = 0.0f64;
+            for j in (0..n-3).step_by(4) {
+                let a = p.rgba[j] as f64 + p.rgba[j+1] as f64 + p.rgba[j+2] as f64;
+                let b = frame.rgba[j] as f64 + frame.rgba[j+1] as f64 + frame.rgba[j+2] as f64;
+                sum += (a-b).abs();
+            }
+            (sum / ((n/4) as f64 * 765.0)) as f32
+        }).unwrap_or(0.0);
+        scores.push(score);
+        previous = Some(frame);
+    }
+    let peak = scores.iter().copied().fold(0.0f32, f32::max);
+    if peak > 0.0 { for score in &mut scores { *score /= peak; } }
+    Ok(scores)
+}
+
 /// One package of the engine's catalogue.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct PackageInfo {
