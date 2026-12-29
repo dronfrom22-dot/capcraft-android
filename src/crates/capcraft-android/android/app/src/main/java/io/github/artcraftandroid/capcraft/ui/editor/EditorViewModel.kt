@@ -322,10 +322,21 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                     }
                     val looks = listOf("concat.dissolve", "concat.zoom-transition", "capcraft.fade-white", "concat.slide", "concat.blur-dissolve", "concat.push")
                     val batch = org.json.JSONArray()
-                    view.rows.first { it.kind == RowKind.MAIN }.clips.drop(1).forEachIndexed { i, c ->
-                        batch.put(JSONObject().put("op", "updateClip").put("clipId", c.id)
-                            .put("patch", JSONObject().put("transitionIn", JSONObject()
-                                .put("id", looks[i % looks.size]).put("duration", 0.4))))
+                    val clips = view.rows.first { it.kind == RowKind.MAIN }.clips
+                    clips.forEachIndexed { i, c ->
+                        val patch = JSONObject().put("muted", true)
+                        if (i > 0) patch.put("transitionIn", JSONObject()
+                            .put("id", looks[i % looks.size]).put("duration", 0.4))
+                        batch.put(JSONObject().put("op", "updateClip").put("clipId", c.id).put("patch", patch))
+                        val zoom = if (i % 3 == 0) 1.12 else if (i % 3 == 1) 1.06 else 1.0
+                        if (zoom > 1.0) {
+                            val from = if (i % 2 == 0) 1.0 else zoom
+                            val to = if (i % 2 == 0) zoom else 1.0
+                            listOf(0.0 to from, 1.0 to to).forEach { (at, value) ->
+                                batch.put(JSONObject().put("op", "setClipKey").put("clipId", c.id)
+                                    .put("property", "scale").put("at", at).put("value", value))
+                            }
+                        }
                     }
                     if (batch.length() > 0) view = s.applyBatch(batch.toString())
                     s.addAudio(music.single().first.id, 0L)
