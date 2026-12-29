@@ -17,6 +17,7 @@ import io.github.artcraftandroid.capcraft.core.RowView
 import io.github.artcraftandroid.capcraft.core.TimelineView
 import io.github.artcraftandroid.capcraft.core.detectBeats
 import io.github.artcraftandroid.capcraft.core.montageWaveform
+import io.github.artcraftandroid.capcraft.core.montageMotion
 import io.github.artcraftandroid.capcraft.core.clearPlayback
 import io.github.artcraftandroid.capcraft.core.isPlaying
 import io.github.artcraftandroid.capcraft.core.pause
@@ -218,6 +219,7 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                     val videoWaves = videos.map { (video, file) ->
                         if (video.hasAudio) montageWaveform(file, path, video.durationUs) else emptyList()
                     }
+                    val motion = videos.map { (video, file) -> montageMotion(file, video.durationUs) }
                     val beats = detectBeats(music.single().second, path, 0L, target, false)
                     fun nearestHit(hits: List<Long>, wanted: Long, min: Long, max: Long): Long? {
                         if (min > max) return null
@@ -243,6 +245,7 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                             nearest - at >= 600_000L && nearest - at <= video.durationUs
                         ) nearest - at else wanted
                         val wave = videoWaves[index % videos.size]
+                        val activity = motion[index % videos.size]
                         // Compare the entire cut envelope, including quiet and loud passages.
                         // Search source positions and playback rates; retain editable speed.
                         val maxSpeed = minOf(1.25, video.durationUs.toDouble() / duration)
@@ -273,7 +276,8 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
                                     val correlation = if (songNorm > 1e-6 && norm > 1e-6)
                                         songCentered.indices.sumOf { songCentered[it] * centered[it] } / (songNorm * norm)
                                     else -1.0
-                                    val score = correlation - kotlin.math.abs(rate - 1.0) * 0.05
+                                    val motionIndex = ((candidate + span / 2L).toDouble() / video.durationUs * activity.size).toInt().coerceIn(0, activity.lastIndex)
+                                    val score = correlation + activity[motionIndex] * 0.25 - kotlin.math.abs(rate - 1.0) * 0.05
                                     if (score > best) { best = score; start = candidate; speed = rate }
                                     if (limit - candidate < step) break
                                     candidate += step
